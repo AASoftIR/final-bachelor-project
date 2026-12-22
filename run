@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Linux entry point. Only this file manages local state and subprocesses."""
+import os, sys, shutil, signal, subprocess, json, time, socket, tempfile
+from pathlib import Path
+from urllib.request import build_opener, ProxyHandler, Request
+
+ROOT=Path(__file__).resolve().parent
+HOME=ROOT/"runtime"
+PY=HOME/".venv/bin/python"
+DATA=HOME/"data"
+APP=ROOT/"app"
+local=build_opener(ProxyHandler({}))
+os.umask(0o077)
+
+
+def busy(port):
+    with socket.socket() as sock:
+        sock.settimeout(.4)
+        return sock.connect_ex(("127.0.0.1",port))==0
+
+
+def migrate(src):
+    src=Path(src).expanduser().resolve()
+    if HOME.exists() or HOME.is_symlink():sys.exit("runtime already exists. Nothing moved.")
+    if not all((src/x).exists() for x in ["api.py","data","pdfs","models",".venv/bin/python",".env"]):
+        sys.exit("Expected the existing Beta project with .env, .venv, data, models and pdfs.")
+    if busy(8788) or busy(5678):sys.exit("Stop the old API and n8n before migration.")
+    names=[".venv","models","data","pdfs",".env"]
+    if any((src/x).is_symlink() or (src/x).stat().st_dev!=ROOT.stat().st_dev for x in names):
+        sys.exit("Expected real directories on the same filesystem. Nothing moved.")
+    sys.dont_write_bytecode=True
+    sys.path.insert(0,str(APP))
+    import migration
+    prepared=migration.prepare(src, HOME)
+    HOME.mkdir(mode=0o700)
+    moved=[]
+    try:
+        for name in names:
+            old,new=src/name,HOME/name
+            old.rename(new)
+            moved.append((old,new))
+            old.symlink_to(new,target_is_directory=new.is_dir())
+        subprocess.run([PY,"-B","-c","import fastapi,uvicorn,httpx,pymupdf,numpy,dotenv"],check=True)
+        migration.apply(HOME, prepared)
+    except BaseException:
+        for old,new in reversed(moved):
+            if old.is_symlink():old.unlink()
+            new.rename(old)
+        HOME.rmdir()
+        raise
+    if prepared: print("Archived duplicate rows:",len(prepared[2]),"• backup folder:",DATA/"backups")
+    print("Moved runtime, original paths are links to:",HOME)
+
+
+def stop(service):
+    path=DATA/(service+".pid")
+    if not path.exists():return
+    pid=int(path.read_text().strip())
+    proc=Path("/proc")/str(pid)
+    try:
+        marker=("SANDYAR_INSTANCE="+str(ROOT)+"/"+service).encode()
+        if pid<=1 or marker not in (proc/"environ").read_bytes().split(b"\0"):
+            print("Skipping unrelated process",pid);return
+        os.kill(pid,signal.SIGTERM)
+        for _ in range(150):
+            if not proc.exists() or ") Z " in (proc/"stat").read_text():break
+            time.sleep(.1)
+        else:sys.exit("Still stopping "+service)
+    except (FileNotFoundError,ProcessLookupError):pass
+    path.unlink(missing_ok=True)
+
+
+def request(path,body=None):
+    req=Request("http://127.0.0.1:8788"+path,data=json.dumps(body).encode() if body else None,
+                headers={"content-type":"application/json"})
+    with local.open(req,timeout=140) as r:return json.load(r)
+
+
+def launch(service,args,env,port,health,seconds):
+    if busy(port):sys.exit(f"Port {port} in use. Stop its owner first.")
+    log=DATA/(service+".log")
+    with log.open("ab") as out:
+        proc=subprocess.Popen(args,cwd=HOME,stdout=out,stderr=out,stdin=subprocess.DEVNULL,
+               start_new_session=True,env={**env,"SANDYAR_INSTANCE":str(ROOT)+"/"+service})
+    (DATA/(service+".pid")).write_text(str(proc.pid))
+    print("Starting",service,"•",log,flush=True)
+    for _ in range(seconds*2):
+        if proc.poll() is not None:sys.exit("Startup failed. See "+str(log))
+        try:
+            with local.open(f"http://127.0.0.1:{port}/{health}",timeout=1) as r:
+                if r.status==200:return
+        except OSError:pass
+        time.sleep(.5)
+    sys.exit("Still starting. Inspect "+str(log))
+
+
+def keys():
+    import re, getpass
+    if not sys.stdin.isatty():sys.exit("Use an interactive terminal.")
+    HOME.mkdir(mode=0o700,exist_ok=True)
+    path=HOME/".env"
+    if path.is_symlink():sys.exit("Refusing a symlinked config.")
+    data=path.read_text() if path.exists() else (ROOT/".env.example").read_text()
+    print("Enter keeps a key, - removes it. Input is hidden. Restart after changes.")
+    for name in ("NVIDIA","GROQ","OPENROUTER"):
+        for slot in (1,2):
+            key=name+"_API_KEY"+("" if slot==1 else "_2")
+            val=getpass.getpass(key+": ").strip()
+            if not val:continue
+            if val!="-" and not re.fullmatch(r"[A-Za-z0-9_.=+-]+",val):sys.exit("Invalid key format. No changes.")
+            aliases=[key,name+"_API_KEY"+("_1" if slot==1 else "2")]
+            data=re.sub(r"(?m)^\s*(?:export[ \t]+)?(?:"+"|".join(aliases)+r")\s*=.*$","",data)
+            data=data.rstrip()+"\n"+key+"="+("" if val=="-" else val)+"\n"
+    with tempfile.NamedTemporaryFile(mode="w",dir=HOME,delete=False) as tmp:
+        tmp.write(data)
+    os.replace(tmp.name,path)
+    print("Saved runtime/.env with private permissions.")
+
+
+def main():
+    cmd=sys.argv[1] if len(sys.argv)>1 else "start"
+    if cmd=="migrate" and len(sys.argv)==3:return migrate(sys.argv[2])
+    if cmd=="keys":return keys()
+    if cmd=="stop":stop("api");stop("n8n");return
+    if cmd=="models":
+        menv=dict(os.environ,PYTHONPATH=str(APP),MODELS_DIR=str(HOME/"models"))
+        menv.setdefault("PERSIAN_TTS_DIR",str(HOME/"models/persian-tts-onnx"))
+        sys.exit(subprocess.run([PY if PY.exists() else sys.executable,"-B",str(APP/"fetch_models.py"),*sys.argv[2:]],env=menv,cwd=HOME).returncode)
+    if cmd=="check":
+        data=request("/health")
+        print({k:v for k,v in data.items() if k!="voice"})
+        if "--e5" in sys.argv:
+            try:print("E5",request("/diagnostics/embedding"))
+            except Exception as exc:print("Embedding check failed:",exc)
+        if "--ai" in sys.argv:
+            try:
+                result=request("/chat",{"question":"سلام","mode":"general"})
+                print("AI OK",result["via"],result["answer"][:150])
+            except Exception as exc:
+                if hasattr(exc,"read"):print(exc.read().decode()[:500])
+                raise SystemExit("AI test failed") from exc
+        return
+    env=dict(os.environ,PYTHONPATH=str(APP),PYTHONDONTWRITEBYTECODE="1")
+    if cmd=="test":
+        for key in list(env):
+            if key.startswith(("NVIDIA_","GROQ_","OPENROUTER_","AI_","EVIDENCE_")) or key in ("PDF_DIR","RAG_DB","SANDYAR_DIRECT"):
+                env.pop(key)
+        for key,filename in [("SANDYAR_TEST_PLAN_PDF","plan.pdf"),("SANDYAR_TEST_REPORT","حذفیات.pdf")]:
+            if (HOME/"pdfs"/filename).exists():env.setdefault(key,str(HOME/"pdfs"/filename))
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([PY if PY.exists() else sys.executable,"-m","unittest","discover","-s",ROOT/"tests","-v"],
+                env=env,cwd=tmp,check=True)
+            if shutil.which("node"):subprocess.run(["node",ROOT/"tests/ui.cjs"],cwd=ROOT,check=True)
+        return
+    if cmd not in ("start","--direct"):sys.exit("Usage: ./run [migrate OLD_PROJECT | keys | models [--check] | start | --direct | stop | test | check [--ai] [--e5]]")
+    if not PY.is_file():sys.exit("Missing runtime/.venv. Read README.md or run ./run migrate OLD_PROJECT")
+    for p in (DATA,HOME/"pdfs",HOME/"models"):p.mkdir(exist_ok=True)
+    stop("api")
+    if busy(8788):sys.exit("Port 8788 occupied. Stop the old Sandyar first.")
+    if cmd=="start":
+        stop("n8n")
+        if busy(5678):sys.exit("Port 5678 occupied. Stop the old n8n or use ./run --direct")
+        exe=shutil.which("n8n") or str(Path.home()/".npm-global/bin/n8n")
+        if not Path(exe).is_file():sys.exit("n8n missing. Try ./run --direct")
+        nenv={k:v for k,v in os.environ.items() if not any(k.startswith(p) for p in ("GROQ_","OPENROUTER_","NVIDIA_"))}
+        nenv.update(N8N_USER_FOLDER=str(DATA/"n8n-profile"),N8N_LISTEN_ADDRESS="127.0.0.1",
+                    N8N_HOST="127.0.0.1",N8N_PORT="5678",WEBHOOK_URL="http://127.0.0.1:5678/",
+                    NO_PROXY="localhost,127.0.0.1,::1",no_proxy="localhost,127.0.0.1,::1")
+        marker=DATA/"n8n-workflow-id"
+        if not marker.exists():
+            wf=APP/"workflow.json"
+            wid=json.loads(wf.read_text())["id"]
+            subprocess.run([exe,"import:workflow","--input="+str(wf)],env=nenv,cwd=ROOT,check=True)
+            subprocess.run([exe,"publish:workflow","--id="+wid],env=nenv,cwd=ROOT,check=True)
+            marker.write_text(wid)
+        launch("n8n",[exe,"start"],nenv,5678,"healthz",60)
+    env.update(SANDYAR_DIRECT=str(int(cmd=="--direct")),PDF_DIR=str(HOME/"pdfs"),RAG_DB=str(DATA/"rag.db"),
+               EMBEDDING_DIR=str(DATA/"models/e5-small"),VOSK_MODEL_DIR=str(HOME/"models/vosk-model-small-fa-0.42"),
+               MODELS_DIR=str(HOME/"models"),AUDIO_CACHE_DIR=str(DATA/"audio"))
+    env.setdefault("PERSIAN_TTS_DIR",str(HOME/"models/persian-tts-onnx"))
+    env.setdefault("TTS_VOICES_DIR",str(HOME/"models/voices"))
+    launch("api",[PY,"-m","uvicorn","api:app","--host","127.0.0.1","--port","8788"],env,8788,"health",600)
+    print("Sandyar",request("/health")["version"],"http://127.0.0.1:8788/")
+
+if __name__=="__main__":main()

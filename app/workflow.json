@@ -1,0 +1,83 @@
+{
+  "name": "Sandyar | Persian Document Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sandyar-voice-ask",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "aa30ccee-a6b3-4afd-9f6b-67c2a5a4f421",
+      "name": "Ask Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -300,
+        0
+      ],
+      "webhookId": "e87d768f-c1bc-4f43-8860-6da908552207"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8788/ask",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "question",
+              "value": "={{ $json.body.question }}"
+            },
+            {
+              "name": "top_k",
+              "value": "={{ Number($json.body.top_k || 5) }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 125000
+        }
+      },
+      "id": "1699dd5c-cc61-4787-b193-0e3f9ce89c44",
+      "name": "Call Python RAG",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Ask Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call Python RAG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "versionId": "41b3f154-0a77-42a4-b2ec-a7396e4c0101",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [],
+  "id": "0731d10a-42e3-40a7-9529-27bedfed0871",
+  "isArchived": false,
+  "activeVersionId": null,
+  "nodeGroups": [],
+  "description": "Voice-first Persian PDF question answering workflow"
+}

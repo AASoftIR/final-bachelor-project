@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <title>سندیار · محیط گفت‌وگو</title>
+  <link rel="stylesheet" href="/static/style.css?v=010">
+</head>
+<body>
+  <aside class="rail">
+    <div class="logo"><svg viewBox="0 0 32 32" width="35" height="35" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4h14l6 6v17H6zM19 4v7h7M11 16h10m-10 5h6"/></svg> سندیار <small>۰٫۱</small></div>
+    <button id="newChatBtn">＋　گفت‌وگوی تازه</button>
+    <button id="documentsBtn">▤　کتابخانهٔ اسناد</button>
+    <button id="chatsBtn">☰　مدیریت گفت‌وگوها</button>
+    <h4>گفت‌وگوها</h4><div id="recent"></div>
+    <button id="settingsBtn">⚙　تنظیمات صدا</button>
+  </aside>
+  <main class="app-shell">
+    <header class="topbar">
+      <button id="menu" aria-label="فهرست">☰</button>
+      <strong id="activeChatLabel">گفت‌وگوی تازه</strong>
+      <span id="docInfo"></span>
+      <div class="status-pill" id="ragStatus" title="وضعیت API"><span></span><b>اتصال</b></div>
+      <div class="status-pill" id="voiceStatus" title="وضعیت صدا"><span></span><b>صدا</b></div>
+    </header>
+    <section id="chat" class="chat" aria-live="polite"></section>
+
+    <section class="voice-dock" id="voiceDock">
+      <span id="voiceState" class="voice-state" role="status"></span>
+      <div class="meter" id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <button type="button" class="stop-audio" id="stopAudioBtn" hidden>توقف صدا</button>
+    </section>
+    <div id="uploadInfo" role="status" hidden></div>
+    <form id="askForm" class="composer">
+      <textarea id="question" dir="auto" maxlength="4000" rows="1" placeholder="پیامت را بنویس…" aria-label="متن پیام"></textarea>
+      <div class="tools">
+        <button id="attach" type="button" aria-label="افزودن PDF" title="افزودن PDF">＋ <small>PDF</small></button>
+        <select id="scope" aria-label="منبع پاسخ">
+          <option value="auto">خودکار</option><option value="documents">فقط اسناد</option><option value="general">عمومی</option>
+        </select>
+        <select id="fileScope" aria-label="انتخاب سند" title="انتخاب سند"><option value="">همهٔ اسناد</option></select>
+        <button type="button" id="micBtn" aria-label="شروع ضبط صدا" title="ضبط صدا · Ctrl+M">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+        </button>
+        <button type="submit" id="sendBtn" aria-label="ارسال" title="ارسال">↑</button>
+        <button type="button" id="halt" aria-label="توقف تولید" title="توقف تولید پاسخ · Esc" hidden>■ توقف</button>
+      </div>
+    </form>
+    <footer id="notice">پرسش، تاریخچهٔ اخیر و بخش‌های منتخب اسناد ممکن است به سرویس‌های فعال ارسال شوند.</footer>
+  </main>
+
+  <aside class="side-panel chats-panel" id="chatsPanel" aria-hidden="true">
+    <div class="panel-head">
+      <div>
+        <h2>گفت‌وگوها</h2>
+        <p>گفت‌وگوهای جدا بساز، جست‌وجو کن، نام بده، سنجاق کن، کپی بگیر یا حذف کن.</p>
+      </div>
+      <button class="icon-btn" id="closeChats" aria-label="بستن">×</button>
+    </div>
+
+    <div class="chats-toolbar">
+      <button class="primary-small" id="newChatFromPanel" type="button">گفت‌وگوی تازه</button>
+      <button class="quiet-btn" id="exportChatBtn" type="button">خروجی گفتگو</button>
+      <button class="quiet-btn danger-text" id="clearCurrentChatBtn" type="button">پاک کردن پیام‌ها</button>
+    </div>
+
+    <label class="chat-search-wrap">
+      <span>جست‌وجوی گفتگوها</span>
+      <input id="chatSearch" type="search" placeholder="نام یا متن پیام…" autocomplete="off">
+    </label>
+
+    <div class="chat-list" id="chatList"></div>
+  </aside>
+
+  <aside class="side-panel settings" id="settingsPanel" aria-hidden="true">
+    <div class="panel-head">
+      <div><h2>تنظیمات صدا</h2><p>تشخیص گفتار محلی است. برای پخش آنلاین، متن پاسخ به سرویس صدا ارسال می‌شود.</p></div>
+      <button class="icon-btn" id="closeSettings" aria-label="بستن">×</button>
+    </div>
+
+    <label class="setting-row switch-row">
+      <span><b>پخش خودکار پاسخ</b><small>بعد از هر جواب، سندیار آن را می‌خواند.</small></span>
+      <input type="checkbox" id="autoSpeak">
+    </label>
+    <label class="setting-row switch-row">
+      <span><b>گفت‌وگوی پیوسته</b><small>بعد از پایان صدای پاسخ، دوباره گوش بده.</small></span>
+      <input type="checkbox" id="handsFree">
+    </label>
+    <label class="setting-row">
+      <span><b>مهلت شروع صحبت</b><small id="startWaitLabel">۱۵ ثانیه</small></span>
+      <input type="range" id="startWait" min="5" max="30" step="1" value="15">
+    </label>
+    <label class="setting-row">
+      <span><b>مکث پایان جمله</b><small id="endPauseLabel">۱٫۸ ثانیه</small></span>
+      <input type="range" id="endPause" min="0.8" max="3" step="0.2" value="1.8">
+    </label>
+    <label class="setting-row">
+      <span><b>صدای فارسی</b><small>صدای پیش‌فرض فارسی ایران</small></span>
+      <select id="voiceSelect"></select>
+    </label>
+    <label class="setting-row">
+      <span><b>سرعت صدا</b><small id="paceLabel">۱٫۰۰×</small></span>
+      <input type="range" id="pace" min="0.75" max="1.25" step="0.05" value="1">
+    </label>
+    <div class="model-guide" id="modelGuide"></div>
+  </aside>
+
+  <aside class="side-panel documents-panel" id="documentsPanel" aria-hidden="true">
+    <div class="panel-head">
+      <div>
+        <h2>مدیریت اسناد</h2>
+        <p>پی‌دی‌اف اضافه کن، ایندکس را کنترل کن و فایل اصلی یا متن بازیابی‌شده را ببین.</p>
+      </div>
+      <button class="icon-btn" id="closeDocuments" aria-label="بستن">×</button>
+    </div>
+
+    <div class="doc-summary" id="docSummary">در حال خواندن اسناد…</div>
+
+    <div class="upload-zone" id="uploadZone" tabindex="0">
+      <input type="file" id="pdfInput" accept="application/pdf,.pdf" multiple hidden>
+      <strong>افزودن پی‌دی‌اف</strong>
+      <span>فایل‌ها را اینجا رها کن یا برای انتخاب کلیک کن. فایل جدید به‌صورت خودکار ایندکس می‌شود.</span>
+      <button class="primary-small" type="button" id="pickPdfBtn">انتخاب فایل</button>
+    </div>
+
+    <div class="documents-toolbar">
+      <button class="quiet-btn" id="refreshDocumentsBtn">تازه‌سازی</button>
+      <button class="quiet-btn" id="indexAllFromPanel">ایندکس همه</button>
+    </div>
+
+    <div class="document-list" id="documentList"></div>
+  </aside>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/static/vendor/marked.js?v=010"></script><script src="/static/markdown.js?v=010"></script><script src="/static/live.js?v=010"></script><script src="/static/app.js?v=010"></script>
+</body>
+</html>
